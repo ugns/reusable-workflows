@@ -27,3 +27,20 @@ Authentication dependency: `ugns/actions-configure-terraform-aws@daad67358c39560
 Consumers supply distinct plan/deploy role ARNs with identical logical profile sets, backend configuration and Terraform configuration. Backend configuration must not include credentials or role-specific session settings. State-only consumers may use non-AWS providers but must separately establish their provider authorization; arbitrary provider credentials are not part of v1. AWS state may be centralized or independently managed. Caller owns trusted triggers, reviewer policy, IAM and state locking. See the [authentication consumer contract](https://github.com/ugns/actions-configure-terraform-aws/blob/daad67358c395607d53841f03896c735b24046bd/docs/consumer-contract.md).
 
 Public repositories must not upload sensitive plans as publicly accessible artifacts. A supported confidential artifact transport or explicitly non-sensitive fixture is required; private repositories must restrict artifact access and verify attestation availability. No production use until acceptance gates pass.
+
+## Validation implementation
+
+The validation workflow uses ubuntu-latest and tests Terraform 1.17.3. Consumers specify an exact stable X.Y.Z version and a relative root containing Terraform configuration. Symlinks are unsupported. Commit provider lockfiles for roots with external providers; initialization is read-only and may download modules/providers from their registries. No AWS access is required. This is not a network-isolated workflow. Do not pass secrets to validation.
+
+Example (replace COMMIT_SHA with a reviewed full SHA):
+
+```yaml
+jobs:
+  validate:
+    permissions:
+      contents: read
+    uses: ugns/reusable-workflows/.github/workflows/terraform-validate.yml@COMMIT_SHA
+    with:
+      terraform-version: '1.17.3'
+      working-directory: '.'
+```
