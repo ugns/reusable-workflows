@@ -1,0 +1,100 @@
+name: Terraform plan
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      terraform-version:
+        type: string
+        default: ''
+      environment:
+        type: string
+        required: true
+      apply-workflow:
+        type: string
+        default: terraform-apply.yml
+    outputs:
+      has-changes:
+        value: ${{ jobs.plan.outputs.has-changes }}
+permissions:
+  contents: read
+env:
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    outputs:
+      has-changes: ${{ steps.plan.outputs.has-changes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read Terraform version
+        id: version
+        shell: bash
+        env:
+          TF_VERSION_OVERRIDE: ${{ inputs.terraform-version }}
+        run: |
+          version="${TF_VERSION_OVERRIDE:-}"
+          if [[ -z "$version" ]]; then
+            version=$(cat .terraform-version)
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ steps.version.outputs.version }}
+          terraform_wrapper: false
+      - name: Plan
+        id: plan
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          terraform init -input=false -lockfile=readonly
+          code=0
+          terraform plan -input=false -no-color -detailed-exitcode -out="$RUNNER_TEMP/terraform.tfplan" || code=$?
+          case "$code" in
+            0) echo "has-changes=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "has-changes=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+          {
+            echo '## Terraform plan'
+            printf '\nCommit: %s; run: %s; attempt: %s\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            echo '~~~~text'
+            terraform show -no-color "$RUNNER_TEMP/terraform.tfplan"
+            echo '~~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.has-changes == 'true'
+        with:
+          name: terraform-plan-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/terraform.tfplan
+          if-no-files-found: error
+      - name: Deployment authorization
+        shell: bash
+        env:
+          HAS_CHANGES: ${{ steps.plan.outputs.has-changes }}
+          TARGET_ENV: ${{ inputs.environment }}
+          ROOT: ${{ inputs.working-directory }}
+          VERSION: ${{ steps.version.outputs.version }}
+          APPLY_WORKFLOW: ${{ inputs.apply-workflow }}
+        run: |
+          {
+            echo
+            echo '## Deployment authorization'
+            if [[ "$HAS_CHANGES" == false ]]; then
+              echo 'No deployment required. No plan artifact uploaded.'
+            else
+              echo 'Review the plan before dispatching apply.'
+              printf '\nEnvironment: %s\n\nBranch: %s\n\nWorking directory: %s\n\nTerraform version: %s\n\nCommit: %s\n\nPlan run ID: %s\n\nPlan attempt: %s\n\nArtifact retention: repository/organization policy\n\n' "$TARGET_ENV" "$GITHUB_REF_NAME" "$ROOT" "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+              printf '[Open apply workflow](%s/%s/actions/workflows/%s)\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$APPLY_WORKFLOW"
+              echo '~~~bash'
+              printf 'gh workflow run %q --repo %q --ref %q -f plan_run_id=%q -f plan_attempt=%q\n' "$APPLY_WORKFLOW" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+              echo '~~~'
+              echo 'The artifact must remain available and the target branch must still match the plan commit. Supply the same target configuration in the caller.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

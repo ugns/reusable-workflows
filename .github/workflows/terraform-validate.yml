@@ -7,7 +7,7 @@ on:
         default: '.'
       terraform-version:
         type: string
-        required: true
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -28,7 +28,7 @@ jobs:
           import os, pathlib, re
           root = os.environ["ROOT"]
           version = os.environ["VERSION"]
-          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+          if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
               raise SystemExit("Expected an exact stable Terraform version")
           path = pathlib.Path(root)
           base = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
@@ -46,9 +46,21 @@ jobs:
               if entry.is_symlink():
                   raise SystemExit("Symlinks in Terraform root are unsupported")
           PY
+      - name: Read Terraform version
+        id: version
+        shell: bash
+        env:
+          TF_VERSION_OVERRIDE: ${{ inputs.terraform-version }}
+        run: |
+          version="${TF_VERSION_OVERRIDE:-}"
+          if [[ -z "$version" ]]; then
+            version=$(cat .terraform-version)
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
-          terraform_version: ${{ inputs.terraform-version }}
+          terraform_version: ${{ steps.version.outputs.version }}
           terraform_wrapper: false
       - name: Format and validate
         shell: bash

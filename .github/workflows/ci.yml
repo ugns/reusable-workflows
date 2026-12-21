@@ -13,7 +13,6 @@ jobs:
     uses: ./.github/workflows/terraform-validate.yml
     with:
       working-directory: ${{ matrix.root }}
-      terraform-version: '1.17.3'
   contract:
     runs-on: ubuntu-latest
     steps:
@@ -25,3 +24,8 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -color
+  plan:
+    uses: ./.github/workflows/terraform-plan.yml
+    with:
+      working-directory: tests/fixtures/validation
+      environment: offline-fixture

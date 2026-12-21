@@ -1,0 +1,117 @@
+name: Terraform apply
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      terraform-version:
+        type: string
+        default: ''
+      plan-run-id:
+        type: string
+        required: true
+      plan-attempt:
+        type: string
+        required: true
+      plan-workflow:
+        type: string
+        default: terraform-plan.yml
+      environment:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+env:
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+jobs:
+  apply:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read Terraform version
+        id: version
+        shell: bash
+        env:
+          TF_VERSION_OVERRIDE: ${{ inputs.terraform-version }}
+        run: |
+          version="${TF_VERSION_OVERRIDE:-}"
+          if [[ -z "$version" ]]; then
+            version=$(cat .terraform-version)
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ steps.version.outputs.version }}
+          terraform_wrapper: false
+      - name: Verify approved plan run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_RUN: ${{ inputs.plan-run-id }}
+          PLAN_ATTEMPT: ${{ inputs.plan-attempt }}
+          PLAN_WORKFLOW: ${{ inputs.plan-workflow }}
+        run: |
+          [[ "$PLAN_RUN" =~ ^[0-9]+$ && "$PLAN_ATTEMPT" =~ ^[0-9]+$ ]]
+          [[ "$GITHUB_REF" == refs/heads/* ]]
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$PLAN_WORKFLOW" --jq .id)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PLAN_RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" --arg attempt "$PLAN_ATTEMPT" --argjson workflow "$workflow" '.repository.full_name == $repo and .head_repository.full_name == $repo and .head_branch == $branch and .head_sha == $sha and .workflow_id == $workflow and (.run_attempt|tostring) == $attempt and .status == "completed" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")' >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: terraform-plan-${{ github.sha }}-${{ inputs.plan-run-id }}-${{ inputs.plan-attempt }}
+          run-id: ${{ inputs.plan-run-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/saved-plan
+      - name: Apply
+        id: apply
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          terraform init -input=false -lockfile=readonly
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          terraform apply -input=false -no-color "$RUNNER_TEMP/saved-plan/terraform.tfplan" | tee "$RUNNER_TEMP/apply-output.txt"
+      - name: Verify resulting state
+        id: verify
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          code=0
+          terraform plan -input=false -no-color -detailed-exitcode || code=$?
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Deployment summary
+        if: always()
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.apply.outcome }}
+          VERIFY: ${{ steps.verify.outputs.exit-code }}
+          TARGET_ENV: ${{ inputs.environment }}
+          PLAN_RUN: ${{ inputs.plan-run-id }}
+          PLAN_ATTEMPT: ${{ inputs.plan-attempt }}
+        run: |
+          {
+            echo '## Terraform apply'
+            printf '\nOutcome: %s\n\nCommit: %s\n\nPlan run: %s; attempt: %s\n\n' "$OUTCOME" "$GITHUB_SHA" "$PLAN_RUN" "$PLAN_ATTEMPT"
+            printf 'Environment: %s\n\n' "$TARGET_ENV"
+            if [[ "$OUTCOME" != success ]]; then
+              echo 'Apply incomplete or failed; inspect logs for possible partial changes.'
+            else
+              case "$VERIFY" in
+                0) echo 'Deployment successful. No remaining changes.' ;;
+                2) echo 'Apply succeeded; verification detected remaining changes.' ;;
+                *) echo 'Apply succeeded; verification failed or was incomplete.' ;;
+              esac
+            fi
+            if [[ -f "$RUNNER_TEMP/apply-output.txt" ]]; then
+              grep -E '^Apply complete! Resources:' "$RUNNER_TEMP/apply-output.txt" | tail -n 1 || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
