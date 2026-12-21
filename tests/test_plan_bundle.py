@@ -49,3 +49,37 @@ class BundleTests(unittest.TestCase):
             self.verify(self.data, {})
         with self.assertRaises(ValueError):
             self.verify(self.data, now=self.now + dt.timedelta(days=8))
+
+    def test_archive_entry_types(self):
+        import stat
+        import warnings
+        for kind in ("duplicate", "symlink", "directory"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "bundle.zip"
+                with zipfile.ZipFile(path, "w") as z:
+                    for name, raw in self.data.items():
+                        if kind == "symlink" and name == "plan.tfplan":
+                            entry = zipfile.ZipInfo(name)
+                            entry.create_system = 3
+                            entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                            z.writestr(entry, raw)
+                        else:
+                            z.writestr(name, raw)
+                    if kind == "duplicate":
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore", UserWarning)
+                            z.writestr("plan.tfplan", b"duplicate")
+                    if kind == "directory":
+                        z.writestr("extra/", b"")
+                with self.assertRaises(ValueError):
+                    b.verify_bundle(path, self.expected, self.now)
+
+    def test_future_and_no_change(self):
+        with self.assertRaises(ValueError):
+            self.verify(self.data, now=self.now - dt.timedelta(seconds=1))
+        metadata = dict(self.metadata, has_changes=False)
+        data = b.create_bundle(b"synthetic plan", metadata,
+                               dict(add=0, change=0, destroy=0, other=0), self.now)
+        expected = dict(self.expected, plan_sha256=b.digest(data["plan.tfplan"]))
+        with self.assertRaisesRegex(ValueError, "No-change"):
+            self.verify(data, expected)
