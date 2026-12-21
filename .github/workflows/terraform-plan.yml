@@ -7,7 +7,7 @@ on:
         default: '.'
       terraform-version:
         type: string
-        required: true
+        default: ''
       artifact-name:
         type: string
         default: terraform-plan
@@ -28,9 +28,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read Terraform version
+        id: version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.terraform-version }}
+        run: |
+          version="$VERSION"
+          if [[ -z "$version" ]]; then
+            version=$(cat .terraform-version)
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
-          terraform_version: ${{ inputs.terraform-version }}
+          terraform_version: ${{ steps.version.outputs.version }}
           terraform_wrapper: false
       - name: Plan
         working-directory: ${{ inputs.working-directory }}
