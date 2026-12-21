@@ -1,0 +1,24 @@
+name: Integration apply
+on:
+  workflow_dispatch:
+    inputs:
+      plan_run_id:
+        description: Integration plan run ID
+        required: true
+        type: string
+      plan_attempt:
+        description: Integration plan run attempt
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  apply:
+    uses: ./.github/workflows/terraform-apply.yml
+    with:
+      working-directory: tests/fixtures/integration
+      environment: integration-test
+      plan-workflow: integration-plan.yml
+      plan-run-id: ${{ inputs.plan_run_id }}
+      plan-attempt: ${{ inputs.plan_attempt }}
