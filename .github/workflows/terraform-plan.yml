@@ -8,6 +8,12 @@ on:
       terraform-version:
         type: string
         default: ''
+      environment:
+        type: string
+        required: true
+      apply-workflow:
+        type: string
+        default: terraform-apply.yml
     outputs:
       has-changes:
         value: ${{ jobs.plan.outputs.has-changes }}
@@ -19,6 +25,7 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     outputs:
       has-changes: ${{ steps.plan.outputs.has-changes }}
     steps:
@@ -68,3 +75,27 @@ jobs:
           path: ${{ runner.temp }}/terraform.tfplan
           retention-days: 7
           if-no-files-found: error
+      - name: Deployment authorization
+        shell: bash
+        env:
+          HAS_CHANGES: ${{ steps.plan.outputs.has-changes }}
+          TARGET_ENV: ${{ inputs.environment }}
+          ROOT: ${{ inputs.working-directory }}
+          VERSION: ${{ steps.version.outputs.version }}
+          APPLY_WORKFLOW: ${{ inputs.apply-workflow }}
+        run: |
+          {
+            echo
+            echo '## Deployment authorization'
+            if [[ "$HAS_CHANGES" == false ]]; then
+              echo 'No deployment required. No plan artifact uploaded.'
+            else
+              echo 'Review the plan before dispatching apply.'
+              printf '\nEnvironment: %s\n\nBranch: %s\n\nWorking directory: %s\n\nTerraform version: %s\n\nCommit: %s\n\nPlan run ID: %s\n\nPlan attempt: %s\n\nArtifact retention: 7 days\n\n' "$TARGET_ENV" "$GITHUB_REF_NAME" "$ROOT" "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+              printf '[Open apply workflow](%s/%s/actions/workflows/%s)\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$APPLY_WORKFLOW"
+              echo '~~~bash'
+              printf 'gh workflow run %q --repo %q --ref %q -f plan_run_id=%q -f plan_attempt=%q\n' "$APPLY_WORKFLOW" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+              echo '~~~'
+              echo 'The artifact must remain available and the target branch must still match the plan commit. Supply the same target configuration in the caller.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
