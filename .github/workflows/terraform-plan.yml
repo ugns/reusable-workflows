@@ -1,0 +1,69 @@
+name: Terraform planning preflight
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      terraform-version:
+        type: string
+        required: true
+      aws-region:
+        type: string
+        required: true
+      broker-role:
+        type: string
+        required: true
+      state-role:
+        type: string
+        required: true
+      workload-role:
+        type: string
+        default: ''
+      workload-roles:
+        type: string
+        default: '{}'
+      backend-config:
+        type: string
+        default: '{}'
+      environment:
+        type: string
+        required: true
+      state-identity:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check trusted event and artifact policy
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          VERSION: ${{ inputs.terraform-version }}
+          TARGET: ${{ inputs.environment }}
+          STATE: ${{ inputs.state-identity }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          if os.environ["EVENT"] not in {"push", "workflow_dispatch"}:
+              raise SystemExit("Planning requires a trusted push or dispatch")
+          if not os.environ["REF"].startswith("refs/heads/"):
+              raise SystemExit("Planning requires a branch ref")
+          if os.environ["VISIBILITY"] != "private":
+              raise SystemExit("Confidential plan transport is not available")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", os.environ["VERSION"]):
+              raise SystemExit("Expected exact stable Terraform version")
+          for key in ("TARGET", "STATE"):
+              if not os.environ[key].strip() or any(ord(c) < 32 for c in os.environ[key]):
+                  raise SystemExit("Invalid target identity")
+          PY
+      - name: Block unfinished planning implementation
+        run: |
+          echo "::error::Planning execution is not enabled until provenance and helper integration are complete."
+          exit 1
