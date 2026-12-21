@@ -8,12 +8,9 @@ on:
       terraform-version:
         type: string
         default: ''
-      artifact-name:
-        type: string
-        default: terraform-plan
     outputs:
-      artifact-id:
-        value: ${{ jobs.plan.outputs.artifact-id }}
+      has-changes:
+        value: ${{ jobs.plan.outputs.has-changes }}
 permissions:
   contents: read
 env:
@@ -23,7 +20,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      has-changes: ${{ steps.plan.outputs.has-changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,14 +42,29 @@ jobs:
           terraform_version: ${{ steps.version.outputs.version }}
           terraform_wrapper: false
       - name: Plan
+        id: plan
+        shell: bash
         working-directory: ${{ inputs.working-directory }}
         run: |
           terraform init -input=false -lockfile=readonly
-          terraform plan -input=false -no-color -out="$RUNNER_TEMP/terraform.tfplan"
+          code=0
+          terraform plan -input=false -no-color -detailed-exitcode -out="$RUNNER_TEMP/terraform.tfplan" || code=$?
+          case "$code" in
+            0) echo "has-changes=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "has-changes=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+          {
+            echo '## Terraform plan'
+            printf '\nCommit: %s; run: %s; attempt: %s\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            echo '~~~~text'
+            terraform show -no-color "$RUNNER_TEMP/terraform.tfplan"
+            echo '~~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: upload
+        if: steps.plan.outputs.has-changes == 'true'
         with:
-          name: ${{ inputs.artifact-name }}
+          name: terraform-plan-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/terraform.tfplan
           retention-days: 7
           if-no-files-found: error
