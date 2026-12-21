@@ -25,3 +25,16 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -color
+  plan:
+    uses: ./.github/workflows/terraform-plan.yml
+    with:
+      working-directory: tests/fixtures/validation
+      terraform-version: '1.17.3'
+  apply-fixture:
+    needs: plan
+    uses: ./.github/workflows/terraform-apply.yml
+    with:
+      working-directory: tests/fixtures/validation
+      terraform-version: '1.17.3'
+      artifact-id: ${{ needs.plan.outputs.artifact-id }}
+      environment: offline-fixture
