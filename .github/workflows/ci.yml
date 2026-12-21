@@ -13,7 +13,6 @@ jobs:
     uses: ./.github/workflows/terraform-validate.yml
     with:
       working-directory: ${{ matrix.root }}
-      terraform-version: '1.17.3'
   contract:
     runs-on: ubuntu-latest
     steps:
@@ -29,4 +28,4 @@ jobs:
     uses: ./.github/workflows/terraform-plan.yml
     with:
       working-directory: tests/fixtures/validation
-      terraform-version: '1.17.3'
+      environment: offline-fixture
