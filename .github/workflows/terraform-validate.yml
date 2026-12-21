@@ -34,6 +34,11 @@ jobs:
           base = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           if not root or path.is_absolute() or ".." in path.parts or not re.fullmatch(r"[A-Za-z0-9_./-]+", root):
               raise SystemExit("Invalid relative Terraform root")
+          current = base
+          for part in path.parts:
+              current = current / part
+              if current.is_symlink():
+                  raise SystemExit("Symlinked Terraform root is unsupported")
           target = (base / path).resolve(strict=True)
           if not target.is_relative_to(base) or not target.is_dir():
               raise SystemExit("Terraform root escapes checkout or is not a directory")
