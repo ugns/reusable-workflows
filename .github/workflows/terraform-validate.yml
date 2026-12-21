@@ -50,9 +50,9 @@ jobs:
         id: version
         shell: bash
         env:
-          VERSION: ${{ inputs.terraform-version }}
+          TF_VERSION_OVERRIDE: ${{ inputs.terraform-version }}
         run: |
-          version="$VERSION"
+          version="${TF_VERSION_OVERRIDE:-}"
           if [[ -z "$version" ]]; then
             version=$(cat .terraform-version)
           fi
