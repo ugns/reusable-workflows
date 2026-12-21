@@ -65,3 +65,25 @@ class ValidationContract(unittest.TestCase):
                 capture_output=True,
             )
             self.assertNotEqual(result.returncode, 0)
+
+
+class DeploymentContract(unittest.TestCase):
+    def test_environment_and_version(self):
+        for kind in ("plan", "apply"):
+            workflow = (ROOT / f".github/workflows/terraform-{kind}.yml").read_text()
+            self.assertIn("environment: ${{ inputs.environment }}", workflow)
+            self.assertIn("cat .terraform-version", workflow)
+
+    def test_plan_handoff(self):
+        workflow = (ROOT / ".github/workflows/terraform-plan.yml").read_text()
+        for expected in ("-detailed-exitcode", "actions/upload-artifact@", "GITHUB_STEP_SUMMARY",
+                         "plan_run_id=", "plan_attempt=", "No deployment required"):
+            self.assertIn(expected, workflow)
+
+    def test_apply_verification(self):
+        workflow = (ROOT / ".github/workflows/terraform-apply.yml").read_text()
+        for expected in ("workflow_dispatch", "actions/download-artifact@", "git/ref/heads/",
+                         "terraform apply", "terraform plan -input=false -no-color -detailed-exitcode",
+                         'exit "$code"', "GITHUB_STEP_SUMMARY"):
+            self.assertIn(expected, workflow)
+        self.assertLess(workflow.index("terraform apply"), workflow.index("Verify resulting state"))
