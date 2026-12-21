@@ -1,0 +1,12 @@
+name: Integration plan
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    uses: ./.github/workflows/terraform-plan.yml
+    with:
+      working-directory: tests/fixtures/integration
+      environment: integration-test
+      apply-workflow: integration-apply.yml
