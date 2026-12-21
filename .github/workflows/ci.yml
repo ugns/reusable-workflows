@@ -9,7 +9,7 @@ jobs:
   validation:
     strategy:
       matrix:
-        root: [tests/fixtures/validation, tests/fixtures/validation/nested]
+        root: [tests/fixtures/validation, tests/fixtures/validation/nested, tests/fixtures/provider]
     uses: ./.github/workflows/terraform-validate.yml
     with:
       working-directory: ${{ matrix.root }}
