@@ -13,9 +13,9 @@ jobs:
     uses: ./.github/workflows/terraform-validate.yml
     with:
       working-directory: ${{ matrix.root }}
-      terraform-version: '1.11.4'
+      terraform-version: '1.17.3'
   contract:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
