@@ -1,0 +1,57 @@
+name: Terraform validation
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      terraform-version:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate inputs
+        shell: bash
+        env:
+          ROOT: ${{ inputs.working-directory }}
+          VERSION: ${{ inputs.terraform-version }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          root = os.environ["ROOT"]
+          version = os.environ["VERSION"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("Expected an exact stable Terraform version")
+          path = pathlib.Path(root)
+          base = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          if not root or path.is_absolute() or ".." in path.parts or not re.fullmatch(r"[A-Za-z0-9_./-]+", root):
+              raise SystemExit("Invalid relative Terraform root")
+          target = (base / path).resolve(strict=True)
+          if not target.is_relative_to(base) or not target.is_dir():
+              raise SystemExit("Terraform root escapes checkout or is not a directory")
+          for entry in target.rglob("*"):
+              if entry.is_symlink():
+                  raise SystemExit("Symlinks in Terraform root are unsupported")
+          PY
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+      - name: Format and validate
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TF_IN_AUTOMATION: 'true'
+          TF_INPUT: 'false'
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
