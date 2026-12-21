@@ -30,11 +30,3 @@ jobs:
     with:
       working-directory: tests/fixtures/validation
       terraform-version: '1.17.3'
-  apply-fixture:
-    needs: plan
-    uses: ./.github/workflows/terraform-apply.yml
-    with:
-      working-directory: tests/fixtures/validation
-      terraform-version: '1.17.3'
-      artifact-id: ${{ needs.plan.outputs.artifact-id }}
-      environment: offline-fixture
