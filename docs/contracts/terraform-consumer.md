@@ -21,3 +21,7 @@ jobs:
       plan-attempt: ${{ inputs.plan_attempt }}
       environment: production
 ```
+
+## Custom authentication
+
+For provider-specific authentication, own the caller job: checkout, authenticate (AWS OIDC, GitHub App, or other provider), then invoke `ugns/reusable-workflows/actions/terraform-plan@COMMIT_SHA` or `actions/terraform-apply@COMMIT_SHA` in that same job. Pass `plan-artifact-password` explicitly as a secret input. The caller owns permissions, environment, trusted triggers and concurrency. The composite actions do not authenticate providers. Validation is also available as `actions/terraform-validate`. Auxiliary generated files remain a consumer-owned exception. Reusable wrappers pin the composite implementation to an immutable commit; update that pin when changing actions.
