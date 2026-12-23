@@ -87,3 +87,10 @@ class DeploymentContract(unittest.TestCase):
                          'exit "$code"', "GITHUB_STEP_SUMMARY"):
             self.assertIn(expected, workflow)
         self.assertLess(workflow.index("terraform apply"), workflow.index("Verify resulting state"))
+
+    def test_artifact_and_aws_contract(self):
+        for kind, mode in (("plan", "PLAN"), ("apply", "DEPLOY")):
+            workflow = (ROOT / f".github/workflows/terraform-{kind}.yml").read_text()
+            for expected in ("github.event.repository.visibility", "gpg-v1", "plain-v1", "TERRAFORM_PLAN_ARTIFACT_PASSWORD", "inputs.aws-authentication", f"AWS_TERRAFORM_BROKER_{mode}_ROLE_ARN", "inputs.backend-key"):
+                self.assertIn(expected, workflow)
+        self.assertIn("github.event_name != 'pull_request'", (ROOT / ".github/workflows/terraform-plan.yml").read_text())

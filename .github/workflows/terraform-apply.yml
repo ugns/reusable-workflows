@@ -1,7 +1,22 @@
 name: Terraform apply
 on:
   workflow_call:
+    secrets:
+      TERRAFORM_PLAN_ARTIFACT_PASSWORD:
+        required: false
     inputs:
+      aws-authentication:
+        type: boolean
+        default: false
+      aws-region:
+        type: string
+        default: us-east-1
+      aws-workload-roles:
+        type: string
+        default: '{}'
+      backend-key:
+        type: string
+        default: ''
       working-directory:
         type: string
         default: '.'
@@ -22,6 +37,7 @@ on:
         required: true
 permissions:
   contents: read
+  id-token: write
   actions: read
 env:
   TF_IN_AUTOMATION: 'true'
@@ -69,14 +85,45 @@ jobs:
           run-id: ${{ inputs.plan-run-id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/saved-plan
+      - name: Unpack deployment plan
+        shell: bash
+        env:
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          PLAN_PASSWORD: ${{ secrets.TERRAFORM_PLAN_ARTIFACT_PASSWORD }}
+        run: |
+          umask 077
+          case "$VISIBILITY" in public|private|internal) ;; *) exit 1 ;; esac
+          cd "$RUNNER_TEMP/saved-plan"
+          case "$(cat format)" in
+            gpg-v1)
+              [[ -n "$PLAN_PASSWORD" && ! -e terraform.tfplan ]]
+              printf '%s\n' "$PLAN_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --output terraform.tfplan --decrypt terraform.tfplan.gpg
+              ;;
+            plain-v1) [[ "$VISIBILITY" != public && -f terraform.tfplan ]] ;;
+            *) echo "::error::Unsupported plan format"; exit 1 ;;
+          esac
+      - name: Configure AWS authentication
+        if: inputs.aws-authentication
+        uses: ugns/actions-configure-terraform-aws@5ea37f05a83d433157e2f5c883edaba337cc4ba1
+        with:
+          broker-role: ${{ vars.AWS_TERRAFORM_BROKER_DEPLOY_ROLE_ARN }}
+          state-role: ${{ vars.AWS_TERRAFORM_STATE_DEPLOY_ROLE_ARN }}
+          workload-role: ${{ vars.AWS_TERRAFORM_WORKLOAD_DEPLOY_ROLE_ARN }}
+          workload-roles: ${{ inputs.aws-workload-roles }}
+          aws-region: ${{ inputs.aws-region }}
       - name: Apply
         id: apply
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BACKEND_KEY: ${{ inputs.backend-key }}
         working-directory: ${{ inputs.working-directory }}
         run: |
-          terraform init -input=false -lockfile=readonly
+          backend_args=()
+          if [[ -n "$BACKEND_KEY" ]]; then
+            backend_args+=("-backend-config=key=$BACKEND_KEY")
+          fi
+          terraform init -input=false -lockfile=readonly "${backend_args[@]}"
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
           terraform apply -input=false -no-color "$RUNNER_TEMP/saved-plan/terraform.tfplan" | tee "$RUNNER_TEMP/apply-output.txt"
       - name: Verify resulting state
