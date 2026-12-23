@@ -71,7 +71,10 @@ class DeploymentContract(unittest.TestCase):
     def test_environment_and_version(self):
         for kind in ("plan", "apply"):
             workflow = (ROOT / f".github/workflows/terraform-{kind}.yml").read_text()
-            self.assertIn("environment: ${{ inputs.environment }}", workflow)
+            if kind == "apply":
+                self.assertIn("    environment: ${{ inputs.environment }}", workflow)
+            else:
+                self.assertNotIn("\n    environment:", workflow)
             self.assertIn("cat .terraform-version", (ROOT / f"actions/terraform-{kind}/action.yml").read_text())
 
     def test_plan_handoff(self):
@@ -96,7 +99,16 @@ class DeploymentContract(unittest.TestCase):
             action = (ROOT / f"actions/terraform-{kind}/action.yml").read_text()
             for expected in ("github.event.repository.visibility", "gpg-v1", "plain-v1", "inputs.plan-artifact-password"):
                 self.assertIn(expected, action)
-        self.assertIn("github.event_name != 'pull_request'", (ROOT / "actions/terraform-plan/action.yml").read_text())
+        action = (ROOT / "actions/terraform-plan/action.yml").read_text()
+        guard = "inputs.publish-plan == 'true' && steps.plan.outputs.has-changes == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+        self.assertEqual(action.count("if: " + guard), 2)
+        self.assertIn('PUBLISH_PLAN: ${{ inputs.publish-plan }}', action)
+        self.assertIn('Plan only; no deployment artifact uploaded.', action)
+        wrapper = (ROOT / ".github/workflows/terraform-plan.yml").read_text()
+        self.assertIn("publish-plan: ${{ inputs.publish-plan }}", wrapper)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("publish-plan: false", ci)
+        self.assertNotIn("secrets:", ci)
 
     def test_artifact_roundtrip(self):
         import os

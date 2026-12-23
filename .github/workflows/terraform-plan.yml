@@ -26,6 +26,9 @@ on:
       environment:
         type: string
         required: true
+      publish-plan:
+        type: boolean
+        default: true
       apply-workflow:
         type: string
         default: terraform-apply.yml
@@ -41,7 +44,6 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     outputs:
       has-changes: ${{ steps.plan.outputs.has-changes }}
     steps:
@@ -57,12 +59,13 @@ jobs:
           workload-role: ${{ vars.AWS_TERRAFORM_WORKLOAD_PLAN_ROLE_ARN }}
           workload-roles: ${{ inputs.aws-workload-roles }}
           aws-region: ${{ inputs.aws-region }}
-      - uses: ugns/reusable-workflows/actions/terraform-plan@acf67459648acd426566820d08f5fb6231855f39
+      - uses: ugns/reusable-workflows/actions/terraform-plan@1bbcc8131342382c6d189f1dcd0ee27718c2c247
         id: plan
         with:
           working-directory: ${{ inputs.working-directory }}
           terraform-version: ${{ inputs.terraform-version }}
           backend-key: ${{ inputs.backend-key }}
           environment: ${{ inputs.environment }}
+          publish-plan: ${{ inputs.publish-plan }}
           plan-artifact-password: ${{ secrets.TERRAFORM_PLAN_ARTIFACT_PASSWORD }}
           apply-workflow: ${{ inputs.apply-workflow }}

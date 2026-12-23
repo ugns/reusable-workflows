@@ -16,6 +16,10 @@ inputs:
   environment:
     description: environment
     required: true
+  publish-plan:
+    description: Publish a deployable saved plan when changes exist
+    required: false
+    default: 'true'
   plan-artifact-password:
     description: plan artifact password
     required: false
@@ -76,7 +80,7 @@ runs:
           echo '~~~~'
         } >> "$GITHUB_STEP_SUMMARY"
     - name: Package deployment plan
-      if: steps.plan.outputs.has-changes == 'true' && github.event_name != 'pull_request'
+      if: inputs.publish-plan == 'true' && steps.plan.outputs.has-changes == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       shell: bash
       env:
         VISIBILITY: ${{ github.event.repository.visibility }}
@@ -86,7 +90,7 @@ runs:
         mkdir "$RUNNER_TEMP/plan-artifact"
         case "$VISIBILITY" in
           public)
-            [[ -n "$PLAN_PASSWORD" ]]
+            [[ -n "$PLAN_PASSWORD" ]] || { echo "::error::Public deployment plans require an artifact password"; exit 1; }
             printf '%s\n' "$PLAN_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$RUNNER_TEMP/plan-artifact/terraform.tfplan.gpg" "$RUNNER_TEMP/terraform.tfplan"
             echo gpg-v1 > "$RUNNER_TEMP/plan-artifact/format"
             ;;
@@ -97,7 +101,7 @@ runs:
           *) echo "::error::Unknown repository visibility"; exit 1 ;;
         esac
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      if: steps.plan.outputs.has-changes == 'true' && github.event_name != 'pull_request'
+      if: inputs.publish-plan == 'true' && steps.plan.outputs.has-changes == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       with:
         name: terraform-plan-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/plan-artifact
@@ -105,6 +109,7 @@ runs:
     - name: Deployment authorization
       shell: bash
       env:
+        PUBLISH_PLAN: ${{ inputs.publish-plan }}
         HAS_CHANGES: ${{ steps.plan.outputs.has-changes }}
         TARGET_ENV: ${{ inputs.environment }}
         ROOT: ${{ inputs.working-directory }}
@@ -116,8 +121,8 @@ runs:
           echo '## Deployment authorization'
           if [[ "$HAS_CHANGES" == false ]]; then
             echo 'No deployment required. No plan artifact uploaded.'
-          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo 'Pull request plan only; no deployment artifact uploaded.'
+          elif [[ "$PUBLISH_PLAN" != true || ( "$GITHUB_EVENT_NAME" != push && "$GITHUB_EVENT_NAME" != workflow_dispatch ) ]]; then
+            echo 'Plan only; no deployment artifact uploaded.'
           else
             echo 'Review the plan before dispatching apply.'
             printf '\nEnvironment: %s\n\nBranch: %s\n\nWorking directory: %s\n\nTerraform version: %s\n\nCommit: %s\n\nPlan run ID: %s\n\nPlan attempt: %s\n\nArtifact retention: repository/organization policy\n\n' "$TARGET_ENV" "$GITHUB_REF_NAME" "$ROOT" "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"

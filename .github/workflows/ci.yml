@@ -31,3 +31,4 @@ jobs:
     with:
       working-directory: tests/fixtures/validation
       environment: offline-fixture
+      publish-plan: false
