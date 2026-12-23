@@ -3,9 +3,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  id-token: write
 jobs:
   plan:
     uses: ./.github/workflows/terraform-plan.yml
+    secrets:
+      TERRAFORM_PLAN_ARTIFACT_PASSWORD: ${{ secrets.TERRAFORM_PLAN_ARTIFACT_PASSWORD }}
     with:
       working-directory: tests/fixtures/integration
       environment: integration-test

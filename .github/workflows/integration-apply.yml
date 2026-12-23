@@ -12,10 +12,13 @@ on:
         type: string
 permissions:
   contents: read
+  id-token: write
   actions: read
 jobs:
   apply:
     uses: ./.github/workflows/terraform-apply.yml
+    secrets:
+      TERRAFORM_PLAN_ARTIFACT_PASSWORD: ${{ secrets.TERRAFORM_PLAN_ARTIFACT_PASSWORD }}
     with:
       working-directory: tests/fixtures/integration
       environment: integration-test

@@ -18,57 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Validate inputs
-        shell: bash
-        env:
-          ROOT: ${{ inputs.working-directory }}
-          VERSION: ${{ inputs.terraform-version }}
-        run: |
-          python3 - <<'PY'
-          import os, pathlib, re
-          root = os.environ["ROOT"]
-          version = os.environ["VERSION"]
-          if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-              raise SystemExit("Expected an exact stable Terraform version")
-          path = pathlib.Path(root)
-          base = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
-          if not root or path.is_absolute() or ".." in path.parts or not re.fullmatch(r"[A-Za-z0-9_./-]+", root):
-              raise SystemExit("Invalid relative Terraform root")
-          current = base
-          for part in path.parts:
-              current = current / part
-              if current.is_symlink():
-                  raise SystemExit("Symlinked Terraform root is unsupported")
-          target = (base / path).resolve(strict=True)
-          if not target.is_relative_to(base) or not target.is_dir():
-              raise SystemExit("Terraform root escapes checkout or is not a directory")
-          for entry in target.rglob("*"):
-              if entry.is_symlink():
-                  raise SystemExit("Symlinks in Terraform root are unsupported")
-          PY
-      - name: Read Terraform version
-        id: version
-        shell: bash
-        env:
-          TF_VERSION_OVERRIDE: ${{ inputs.terraform-version }}
-        run: |
-          version="${TF_VERSION_OVERRIDE:-}"
-          if [[ -z "$version" ]]; then
-            version=$(cat .terraform-version)
-          fi
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ugns/reusable-workflows/actions/terraform-validate@acf67459648acd426566820d08f5fb6231855f39
         with:
-          terraform_version: ${{ steps.version.outputs.version }}
-          terraform_wrapper: false
-      - name: Format and validate
-        shell: bash
-        working-directory: ${{ inputs.working-directory }}
-        env:
-          TF_IN_AUTOMATION: 'true'
-          TF_INPUT: 'false'
-        run: |
-          terraform fmt -check -recursive
-          terraform init -backend=false -input=false -lockfile=readonly
-          terraform validate -no-color
+          working-directory: ${{ inputs.working-directory }}
+          terraform-version: ${{ inputs.terraform-version }}
