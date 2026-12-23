@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class ValidationContract(unittest.TestCase):
     def test_external_actions_are_pinned(self):
-        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+        for workflow in list((ROOT / ".github/workflows").glob("*.yml")) + list((ROOT / "actions").glob("*/action.yml")):
             for ref in re.findall(r"uses:\s*([^\s#]+)", workflow.read_text()):
                 if not ref.startswith("./"):
                     self.assertRegex(ref, r"@[0-9a-f]{40}$")
@@ -97,3 +97,35 @@ class DeploymentContract(unittest.TestCase):
             for expected in ("github.event.repository.visibility", "gpg-v1", "plain-v1", "inputs.plan-artifact-password"):
                 self.assertIn(expected, action)
         self.assertIn("github.event_name != 'pull_request'", (ROOT / "actions/terraform-plan/action.yml").read_text())
+
+    def test_artifact_roundtrip(self):
+        import os
+        import subprocess
+        import tempfile
+        import textwrap
+        def script(kind, name):
+            content = (ROOT / f"actions/terraform-{kind}/action.yml").read_text()
+            return textwrap.dedent(content.split(f"- name: {name}\n", 1)[1].split("run: |\n", 1)[1].split("\n    - ", 1)[0])
+        package = script("plan", "Package deployment plan")
+        unpack = script("apply", "Unpack deployment plan")
+        for visibility, password, expected in (("public", "test-only-password", True), ("public", "", False), ("private", "", True), ("internal", "", True), ("", "", False)):
+            with self.subTest(visibility=visibility, password=bool(password)), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                home = root / "gnupg"
+                home.mkdir(mode=0o700)
+                (root / "terraform.tfplan").write_bytes(b"test plan bytes")
+                env = {**os.environ, "RUNNER_TEMP": directory, "GNUPGHOME": str(home), "VISIBILITY": visibility, "PLAN_PASSWORD": password}
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", package], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+                if not expected:
+                    continue
+                artifact = root / "plan-artifact"
+                artifact.rename(root / "saved-plan")
+                if visibility == "public":
+                    self.assertFalse((root / "saved-plan/terraform.tfplan").exists())
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", unpack], env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((root / "saved-plan/terraform.tfplan").read_bytes(), b"test plan bytes")
+                if visibility != "public":
+                    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", unpack], env={**env, "VISIBILITY": "public"}, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
