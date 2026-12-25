@@ -101,7 +101,7 @@ class DeploymentContract(unittest.TestCase):
                 self.assertIn(expected, action)
         action = (ROOT / "actions/terraform-plan/action.yml").read_text()
         guard = "inputs.publish-plan == 'true' && steps.plan.outputs.has-changes == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
-        self.assertEqual(action.count("if: " + guard), 2)
+        self.assertEqual(action.count("if: " + guard), 3)
         self.assertIn('PUBLISH_PLAN: ${{ inputs.publish-plan }}', action)
         self.assertIn('Plan only; no deployment artifact uploaded.', action)
         wrapper = (ROOT / ".github/workflows/terraform-plan.yml").read_text()
@@ -141,3 +141,15 @@ class DeploymentContract(unittest.TestCase):
                 if visibility != "public":
                     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", unpack], env={**env, "VISIBILITY": "public"}, capture_output=True)
                     self.assertNotEqual(result.returncode, 0)
+
+    def test_manifest_contract(self):
+        plan = (ROOT / "actions/terraform-plan/action.yml").read_text()
+        apply = (ROOT / "actions/terraform-apply/action.yml").read_text()
+        self.assertIn("Generate plan manifest", plan)
+        self.assertLess(apply.index("Verify plan manifest"), apply.index("Unpack deployment plan"))
+        for field in ("repo", "sha", "run", "attempt", "version", "root", "key", "environment", "lock", "format", "digest"):
+            self.assertIn(f".{field} == ${field}", apply)
+        self.assertIn("($now - .created) <= 86400", apply)
+        for action in (plan, apply):
+            self.assertIn("-lock-timeout=60s", action)
+            self.assertIn("Cleanup temporary plan files", action)

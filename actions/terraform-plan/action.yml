@@ -60,13 +60,14 @@ runs:
         BACKEND_KEY: ${{ inputs.backend-key }}
       working-directory: ${{ inputs.working-directory }}
       run: |
+        umask 077
         backend_args=()
         if [[ -n "$BACKEND_KEY" ]]; then
           backend_args+=("-backend-config=key=$BACKEND_KEY")
         fi
         terraform init -input=false -lockfile=readonly "${backend_args[@]}"
         code=0
-        terraform plan -input=false -no-color -detailed-exitcode -out="$RUNNER_TEMP/terraform.tfplan" || code=$?
+        terraform plan -input=false -no-color -detailed-exitcode -lock-timeout=60s -out="$RUNNER_TEMP/terraform.tfplan" || code=$?
         case "$code" in
           0) echo "has-changes=false" >> "$GITHUB_OUTPUT" ;;
           2) echo "has-changes=true" >> "$GITHUB_OUTPUT" ;;
@@ -100,6 +101,28 @@ runs:
             ;;
           *) echo "::error::Unknown repository visibility"; exit 1 ;;
         esac
+    - name: Generate plan manifest
+      if: inputs.publish-plan == 'true' && steps.plan.outputs.has-changes == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ROOT: ${{ inputs.working-directory }}
+        VERSION: ${{ steps.version.outputs.version }}
+        BACKEND_KEY: ${{ inputs.backend-key }}
+        TARGET_ENV: ${{ inputs.environment }}
+      run: |
+        umask 077
+        lock=absent
+        if [[ -f .terraform.lock.hcl ]]; then
+          lock=$(sha256sum .terraform.lock.hcl | cut -d' ' -f1)
+        fi
+        cd "$RUNNER_TEMP/plan-artifact"
+        case "$(cat format)" in
+          gpg-v1) payload=terraform.tfplan.gpg ;;
+          plain-v1) payload=terraform.tfplan ;;
+          *) exit 1 ;;
+        esac
+        jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg version "$VERSION" --arg root "$ROOT" --arg key "$BACKEND_KEY" --arg environment "$TARGET_ENV" --arg lock "$lock" --arg format "$(cat format)" --arg digest "$(sha256sum "$payload" | cut -d' ' -f1)" --argjson created "$(date +%s)" '{repo:$repo,sha:$sha,run:$run,attempt:$attempt,version:$version,root:$root,key:$key,environment:$environment,lock:$lock,format:$format,digest:$digest,created:$created}' > manifest.json
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: inputs.publish-plan == 'true' && steps.plan.outputs.has-changes == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       with:
@@ -130,6 +153,12 @@ runs:
             echo '~~~bash'
             printf 'gh workflow run %q --repo %q --ref %q -f plan_run_id=%q -f plan_attempt=%q\n' "$APPLY_WORKFLOW" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             echo '~~~'
+            created=$(jq -r .created "$RUNNER_TEMP/plan-artifact/manifest.json")
+            printf 'Manifest expires: %s UTC\n\n' "$(date -u -d "@$((created + 86400))" '+%Y-%m-%d %H:%M:%S')"
             echo 'The artifact must remain available and the target branch must still match the plan commit. Supply the same target configuration in the caller.'
           fi
         } >> "$GITHUB_STEP_SUMMARY"
+    - name: Cleanup temporary plan files
+      if: always()
+      shell: bash
+      run: rm -rf "$RUNNER_TEMP/terraform.tfplan" "$RUNNER_TEMP/plan-artifact"
