@@ -59,7 +59,7 @@ jobs:
           workload-role: ${{ vars.AWS_TERRAFORM_WORKLOAD_PLAN_ROLE_ARN }}
           workload-roles: ${{ inputs.aws-workload-roles }}
           aws-region: ${{ inputs.aws-region }}
-      - uses: ugns/reusable-workflows/actions/terraform-plan@1bbcc8131342382c6d189f1dcd0ee27718c2c247
+      - uses: ugns/reusable-workflows/actions/terraform-plan@e44ae4fa41e67f319982c357c256a840d53f6479
         id: plan
         with:
           working-directory: ${{ inputs.working-directory }}

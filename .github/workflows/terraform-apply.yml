@@ -60,7 +60,7 @@ jobs:
           workload-role: ${{ vars.AWS_TERRAFORM_WORKLOAD_DEPLOY_ROLE_ARN }}
           workload-roles: ${{ inputs.aws-workload-roles }}
           aws-region: ${{ inputs.aws-region }}
-      - uses: ugns/reusable-workflows/actions/terraform-apply@acf67459648acd426566820d08f5fb6231855f39
+      - uses: ugns/reusable-workflows/actions/terraform-apply@e44ae4fa41e67f319982c357c256a840d53f6479
         with:
           working-directory: ${{ inputs.working-directory }}
           terraform-version: ${{ inputs.terraform-version }}
