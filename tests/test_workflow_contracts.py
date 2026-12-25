@@ -153,3 +153,50 @@ class DeploymentContract(unittest.TestCase):
         for action in (plan, apply):
             self.assertIn("-lock-timeout=60s", action)
             self.assertIn("Cleanup temporary plan files", action)
+
+    def test_manifest_runtime(self):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        import textwrap
+        import time
+
+        def script(kind, name):
+            content = (ROOT / f"actions/terraform-{kind}/action.yml").read_text()
+            return textwrap.dedent(content.split(f"- name: {name}\n", 1)[1].split("run: |\n", 1)[1].split("\n    - ", 1)[0])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            artifact = root / "plan-artifact"
+            artifact.mkdir()
+            (artifact / "format").write_text("plain-v1\n")
+            (artifact / "terraform.tfplan").write_bytes(b"test plan")
+            (root / ".terraform.lock.hcl").write_text("test lock")
+            env = {**os.environ, "RUNNER_TEMP": directory, "GITHUB_REPOSITORY": "test/repo",
+                   "GITHUB_SHA": "test-sha", "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
+                   "PLAN_RUN": "123", "PLAN_ATTEMPT": "1", "ROOT": ".", "VERSION": "1.17.3",
+                   "BACKEND_KEY": "test/repo/terraform.tfstate", "TARGET_ENV": "test"}
+            def run(kind, name, overrides=None):
+                return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script(kind, name)],
+                                      cwd=root, env={**env, **(overrides or {})}, capture_output=True)
+            result = run("plan", "Generate plan manifest")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = root / "saved-plan"
+            artifact.rename(saved)
+            result = run("apply", "Verify plan manifest")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for field in ("PLAN_RUN", "PLAN_ATTEMPT", "GITHUB_SHA", "VERSION", "ROOT", "BACKEND_KEY", "TARGET_ENV"):
+                with self.subTest(field=field):
+                    self.assertNotEqual(run("apply", "Verify plan manifest", {field: "wrong"}).returncode, 0)
+            payload = saved / "terraform.tfplan"
+            payload.write_bytes(b"tampered")
+            self.assertNotEqual(run("apply", "Verify plan manifest").returncode, 0)
+            payload.write_bytes(b"test plan")
+            manifest = saved / "manifest.json"
+            data = json.loads(manifest.read_text())
+            data["created"] = int(time.time()) - 86401
+            manifest.write_text(json.dumps(data))
+            self.assertNotEqual(run("apply", "Verify plan manifest").returncode, 0)
+            manifest.unlink()
+            self.assertNotEqual(run("apply", "Verify plan manifest").returncode, 0)
